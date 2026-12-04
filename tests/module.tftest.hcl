@@ -42,10 +42,27 @@ mock_provider "aws" {
       arn = "arn:aws:dynamodb:us-east-1:111122223333:table/test"
     }
   }
+  mock_resource "aws_api_gateway_rest_api" {
+    defaults = {
+      id            = "abc123"
+      execution_arn = "arn:aws:execute-api:us-east-1:111122223333:abc123"
+    }
+  }
+  mock_resource "aws_api_gateway_stage" {
+    defaults = {
+      invoke_url = "https://abc123.execute-api.us-east-1.amazonaws.com/default"
+    }
+  }
+  mock_resource "aws_api_gateway_domain_name" {
+    defaults = {
+      regional_domain_name = "d-abc123.execute-api.us-east-1.amazonaws.com"
+      regional_zone_id     = "Z1UJRXOUMOOFQ8"
+    }
+  }
   mock_resource "aws_apigatewayv2_api" {
     defaults = {
-      api_endpoint  = "https://abc123.execute-api.us-east-1.amazonaws.com"
-      execution_arn = "arn:aws:execute-api:us-east-1:111122223333:abc123"
+      api_endpoint  = "https://old123.execute-api.us-east-1.amazonaws.com"
+      execution_arn = "arn:aws:execute-api:us-east-1:111122223333:old123"
     }
   }
   mock_resource "aws_lambda_function" {
@@ -118,13 +135,66 @@ run "defaults" {
 
   assert {
     condition = alltrue([
-      toset(keys(aws_apigatewayv2_route.this)) == toset(["POST /slack/interactivity", "POST /slack/commands", "POST /slack/events", "GET /healthz", "GET /setup", "POST /setup", "GET /slack/oauth/install", "GET /slack/oauth/callback"]),
-      aws_apigatewayv2_stage.this[0].name == "$default",
-      output.slack_request_urls.commands == "https://abc123.execute-api.us-east-1.amazonaws.com/slack/commands",
-      output.slack_request_urls.interactivity == "https://abc123.execute-api.us-east-1.amazonaws.com/slack/interactivity",
-      output.slack_request_urls.events == "https://abc123.execute-api.us-east-1.amazonaws.com/slack/events",
+      toset(flatten([
+        for path, ops in jsondecode(aws_api_gateway_rest_api.this[0].body).paths : [for method, op in ops : "${upper(method)} ${path}"]
+      ])) == toset(["POST /slack/interactivity", "POST /slack/commands", "POST /slack/events", "GET /healthz", "GET /setup", "POST /setup", "GET /slack/oauth/install", "GET /slack/oauth/callback"]),
+      alltrue(flatten([
+        for path, ops in jsondecode(aws_api_gateway_rest_api.this[0].body).paths : [
+          for method, op in ops : op == {
+            "x-amazon-apigateway-integration" = {
+              type                 = "aws_proxy"
+              httpMethod           = "POST"
+              uri                  = "arn:aws:apigateway:us-east-1:lambda:path/functions/test/invocations"
+              payloadFormatVersion = "1.0"
+            }
+          }
+        ]
+      ])),
+      jsondecode(aws_api_gateway_rest_api.this[0].body).openapi == "3.0.1",
+      aws_api_gateway_deployment.this[0].triggers.redeployment == sha1(aws_api_gateway_rest_api.this[0].body),
+      aws_api_gateway_stage.this[0].stage_name == "default",
+      aws_lambda_permission.rest_api[0].source_arn == "arn:aws:execute-api:us-east-1:111122223333:abc123/*",
+      output.api_endpoint == "https://abc123.execute-api.us-east-1.amazonaws.com/default",
+      output.slack_request_urls.commands == "https://abc123.execute-api.us-east-1.amazonaws.com/default/slack/commands",
+      output.slack_request_urls.interactivity == "https://abc123.execute-api.us-east-1.amazonaws.com/default/slack/interactivity",
+      output.slack_request_urls.events == "https://abc123.execute-api.us-east-1.amazonaws.com/default/slack/events",
     ])
-    error_message = "slack's request urls, the installer and the health check should be routed to the function"
+    error_message = "slack's request urls, the installer and the health check should be routed to the function through the rest api's default stage"
+  }
+
+  assert {
+    condition = alltrue([
+      aws_api_gateway_rest_api.this[0].endpoint_configuration[0].types[0] == "REGIONAL",
+      length(aws_api_gateway_rest_api.this[0].binary_media_types) == 1,
+      aws_api_gateway_rest_api.this[0].binary_media_types[0] == "*/*",
+      aws_api_gateway_rest_api.this[0].security_policy == "SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09",
+      aws_api_gateway_rest_api.this[0].endpoint_access_mode == "BASIC",
+      aws_api_gateway_rest_api.this[0].disable_execute_api_endpoint == false,
+      aws_api_gateway_method_settings.this[0].method_path == "*/*",
+      aws_api_gateway_method_settings.this[0].settings[0].metrics_enabled == false,
+      aws_api_gateway_method_settings.this[0].settings[0].logging_level == "OFF",
+      aws_api_gateway_method_settings.this[0].settings[0].throttling_burst_limit == -1,
+      aws_api_gateway_method_settings.this[0].settings[0].throttling_rate_limit == -1,
+      toset(keys(jsondecode(aws_api_gateway_stage.this[0].access_log_settings[0].format))) == toset(["requestId", "ip", "requestTime", "httpMethod", "path", "routeKey", "status", "protocol", "responseLength", "integrationStatus", "integrationError"]),
+      jsondecode(aws_api_gateway_stage.this[0].access_log_settings[0].format).integrationError == "$context.integration.error",
+    ])
+    error_message = "the rest api should be regional with the post-quantum tls policy, take every body as binary, and log as the http api did"
+  }
+
+  assert {
+    condition = alltrue([
+      length(aws_apigatewayv2_api.this) == 0,
+      length(aws_apigatewayv2_stage.this) == 0,
+      length(aws_apigatewayv2_integration.this) == 0,
+      length(aws_apigatewayv2_route.this) == 0,
+      length(aws_lambda_permission.api_gateway) == 0,
+      length(aws_api_gateway_domain_name.this) == 0,
+      length(aws_api_gateway_base_path_mapping.this) == 0,
+      length(aws_route53_record.this) == 0,
+      output.http_api_endpoint == null,
+      output.domain_alias_target == null,
+    ])
+    error_message = "by default there should be no http api and no custom domain"
   }
 
   assert {
@@ -242,7 +312,7 @@ run "setup_on" {
         for st in data.aws_iam_policy_document.this[0].statement :
         st.sid == "SaveSlackCredentials" && contains(st.actions, "ssm:PutParameter") && toset(st.resources) == toset(["arn:aws:ssm:us-east-1:111122223333:parameter/test/*"])
       ]),
-      output.setup_url == "${aws_apigatewayv2_api.this[0].api_endpoint}/setup",
+      output.setup_url == "${aws_api_gateway_stage.this[0].invoke_url}/setup",
       jsondecode(aws_lambda_function.this[0].environment[0].variables.ARGOCD_SLACK_CONFIG).setup.enabled == true,
     ])
     error_message = "with setup on, the function may write its slack credentials and the setup url is output"
@@ -265,6 +335,86 @@ run "schedules_off" {
   }
 }
 
+run "custom_domain_with_http_api_kept" {
+  variables {
+    http_api_enabled = true
+    domain_config = {
+      enabled         = true
+      domain_name     = "argocd-slack.example.com"
+      certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/0123"
+      route53_zone_id = "Z0123456789ABCDEFGHIJ"
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      aws_api_gateway_domain_name.this[0].domain_name == "argocd-slack.example.com",
+      aws_api_gateway_domain_name.this[0].regional_certificate_arn == "arn:aws:acm:us-east-1:111122223333:certificate/0123",
+      aws_api_gateway_domain_name.this[0].endpoint_configuration[0].types[0] == "REGIONAL",
+      aws_api_gateway_domain_name.this[0].security_policy == "SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09",
+      aws_api_gateway_domain_name.this[0].endpoint_access_mode == "BASIC",
+      aws_api_gateway_base_path_mapping.this[0].api_id == "abc123",
+      aws_api_gateway_base_path_mapping.this[0].stage_name == "default",
+      aws_api_gateway_base_path_mapping.this[0].domain_name == "argocd-slack.example.com",
+      aws_route53_record.this[0].zone_id == "Z0123456789ABCDEFGHIJ",
+      aws_route53_record.this[0].type == "A",
+      one(aws_route53_record.this[0].alias).name == "d-abc123.execute-api.us-east-1.amazonaws.com",
+      one(aws_route53_record.this[0].alias).zone_id == "Z1UJRXOUMOOFQ8",
+      aws_api_gateway_rest_api.this[0].disable_execute_api_endpoint == true,
+      output.api_endpoint == "https://argocd-slack.example.com",
+      output.slack_request_urls.events == "https://argocd-slack.example.com/slack/events",
+      output.domain_alias_target == { name = "d-abc123.execute-api.us-east-1.amazonaws.com", zone_id = "Z1UJRXOUMOOFQ8" },
+    ])
+    error_message = "the custom domain should map to the rest api's stage with the post-quantum policy and an alias record"
+  }
+
+  assert {
+    condition = alltrue([
+      toset(keys(aws_apigatewayv2_route.this)) == toset(["POST /slack/interactivity", "POST /slack/commands", "POST /slack/events", "GET /healthz", "GET /setup", "POST /setup", "GET /slack/oauth/install", "GET /slack/oauth/callback"]),
+      aws_apigatewayv2_stage.this[0].name == "$default",
+      aws_apigatewayv2_integration.this[0].payload_format_version == "2.0",
+      aws_lambda_permission.api_gateway[0].statement_id == "AllowExecutionFromAPIGateway",
+      aws_lambda_permission.api_gateway[0].source_arn == "arn:aws:execute-api:us-east-1:111122223333:old123/*/*",
+      aws_lambda_permission.rest_api[0].statement_id == "AllowExecutionFromRestAPI",
+      output.http_api_endpoint == "https://old123.execute-api.us-east-1.amazonaws.com",
+    ])
+    error_message = "with http_api_enabled the previous http api should stay as it was, beside the rest api and without the domain"
+  }
+}
+
+run "custom_domain_without_zone" {
+  variables {
+    domain_config = {
+      enabled         = true
+      domain_name     = "argocd-slack.example.com"
+      certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/0123"
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      length(aws_api_gateway_domain_name.this) == 1,
+      length(aws_route53_record.this) == 0,
+      output.domain_alias_target.name == "d-abc123.execute-api.us-east-1.amazonaws.com",
+    ])
+    error_message = "without a zone the module should leave the dns record to the caller and output its target"
+  }
+}
+
+run "legacy_tls_policy" {
+  variables {
+    api_gateway_config = { security_policy = "TLS_1_2" }
+  }
+
+  assert {
+    condition = alltrue([
+      aws_api_gateway_rest_api.this[0].security_policy == "TLS_1_2",
+      local.endpoint_access_mode == null,
+    ])
+    error_message = "a legacy policy should apply without an endpoint access mode"
+  }
+}
+
 run "disabled" {
   variables {
     enabled = false
@@ -275,8 +425,11 @@ run "disabled" {
       length(aws_lambda_function.this) == 0,
       length(buildkit_artifact.app) == 0,
       length(aws_dynamodb_table.this) == 0,
+      length(aws_api_gateway_rest_api.this) == 0,
+      length(aws_api_gateway_stage.this) == 0,
       length(aws_apigatewayv2_api.this) == 0,
       length(aws_scheduler_schedule.this) == 0,
+      output.api_endpoint == null,
       output.slack_request_urls == null,
     ])
     error_message = "a disabled module should create nothing"
@@ -343,4 +496,34 @@ run "rejects_timeout_shorter_than_a_poll" {
   }
 
   expect_failures = [aws_lambda_function.this]
+}
+
+run "rejects_domain_without_certificate" {
+  command = plan
+
+  variables {
+    domain_config = { enabled = true, domain_name = "argocd-slack.example.com" }
+  }
+
+  expect_failures = [var.domain_config]
+}
+
+run "rejects_unknown_endpoint_access_mode" {
+  command = plan
+
+  variables {
+    api_gateway_config = { endpoint_access_mode = "LOOSE" }
+  }
+
+  expect_failures = [var.api_gateway_config]
+}
+
+run "rejects_unknown_security_policy" {
+  command = plan
+
+  variables {
+    api_gateway_config = { security_policy = "TLS_1_3" }
+  }
+
+  expect_failures = [var.api_gateway_config]
 }
