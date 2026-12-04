@@ -25,8 +25,21 @@ output "role_name" {
 # ------------------------------------------------------------- api gateway ---
 
 output "api_endpoint" {
-  description = "Base URL of the HTTP API that receives Slack's requests"
+  description = "Base URL of the REST API that receives Slack's requests: the custom domain's when set, otherwise the stage's invoke URL"
   value       = local.api_endpoint
+}
+
+output "http_api_endpoint" {
+  description = "Base URL of the HTTP API of earlier versions, while http_api_enabled is on"
+  value       = local.http_api_endpoint
+}
+
+output "domain_alias_target" {
+  description = "`name` and `zone_id` to alias the custom domain to, for a DNS record the module doesn't manage"
+  value = local.domain_enabled ? {
+    name    = aws_api_gateway_domain_name.this[0].regional_domain_name
+    zone_id = aws_api_gateway_domain_name.this[0].regional_zone_id
+  } : null
 }
 
 output "slack_request_urls" {

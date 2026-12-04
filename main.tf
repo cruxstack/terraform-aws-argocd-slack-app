@@ -30,7 +30,10 @@ locals {
     ARGOCD_SLACK_CONFIG  = local.app_config_json
   }
 
-  api_endpoint = local.enabled ? one(aws_apigatewayv2_api.this[*].api_endpoint) : null
+  domain_enabled    = local.enabled && var.domain_config.enabled
+  http_api_enabled  = local.enabled && var.http_api_enabled
+  api_endpoint      = local.domain_enabled ? "https://${var.domain_config.domain_name}" : one(aws_api_gateway_stage.this[*].invoke_url)
+  http_api_endpoint = one(aws_apigatewayv2_api.this[*].api_endpoint)
 
   schedules = {
     poll = {
@@ -227,8 +230,191 @@ resource "aws_dynamodb_table" "this" {
 
 # ============================================================= api gateway ===
 
-resource "aws_apigatewayv2_api" "this" {
+locals {
+  api_routes = [
+    "POST /slack/interactivity",
+    "POST /slack/commands",
+    "POST /slack/events",
+    "GET /healthz",
+    "GET /setup",
+    "POST /setup",
+    "GET /slack/oauth/install",
+    "GET /slack/oauth/callback",
+  ]
+
+  # each "METHOD /path" is an openapi operation; $default is ANY on / and /{proxy+}
+  rest_api_routes = flatten([for r in local.api_routes : r == "$default" ? ["ANY /", "ANY /{proxy+}"] : [r]])
+  rest_api_paths  = distinct([for r in local.rest_api_routes : split(" ", r)[1]])
+
+  rest_api_body = jsonencode({
+    openapi = "3.0.1"
+    info    = { title = module.this.id, version = "1.0" }
+    paths = {
+      for p in local.rest_api_paths : p => {
+        for r in local.rest_api_routes : (split(" ", r)[0] == "ANY" ? "x-amazon-apigateway-any-method" : lower(split(" ", r)[0])) => merge(
+          {
+            for k, v in {
+              parameters = [
+                for m in regexall("\\{([^}+]+)\\+?\\}", p) : { name = m[0], in = "path", required = true, schema = { type = "string" } }
+              ]
+            } : k => v if length(v) > 0
+          },
+          {
+            "x-amazon-apigateway-integration" = {
+              type                 = "aws_proxy"
+              httpMethod           = "POST"
+              uri                  = one(aws_lambda_function.this[*].invoke_arn)
+              payloadFormatVersion = "1.0"
+            }
+          },
+        ) if split(" ", r)[1] == p
+      }
+    }
+  })
+
+  # only the enhanced SecurityPolicy_* policies take an endpoint access mode
+  endpoint_access_mode = startswith(var.api_gateway_config.security_policy, "SecurityPolicy_") ? var.api_gateway_config.endpoint_access_mode : null
+}
+
+resource "aws_api_gateway_rest_api" "this" {
   count = local.enabled ? 1 : 0
+
+  name                         = module.this.id
+  description                  = "Slack requests for ${module.this.id}"
+  body                         = local.rest_api_body
+  binary_media_types           = ["*/*"] # bodies always arrive base64; the app decodes them
+  security_policy              = var.api_gateway_config.security_policy
+  endpoint_access_mode         = local.endpoint_access_mode
+  disable_execute_api_endpoint = local.domain_enabled
+
+  endpoint_configuration {
+    types = ["REGIONAL"]
+  }
+
+  tags = module.this.tags
+}
+
+resource "aws_api_gateway_deployment" "this" {
+  count = local.enabled ? 1 : 0
+
+  rest_api_id = aws_api_gateway_rest_api.this[0].id
+
+  triggers = {
+    redeployment = sha1(local.rest_api_body)
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# access logs need the region's api gateway account cloudwatch role
+resource "aws_api_gateway_stage" "this" {
+  count = local.enabled ? 1 : 0
+
+  rest_api_id   = aws_api_gateway_rest_api.this[0].id
+  deployment_id = aws_api_gateway_deployment.this[0].id
+  stage_name    = "default"
+
+  access_log_settings {
+    destination_arn = aws_cloudwatch_log_group.api_gateway[0].arn
+    format = jsonencode({
+      requestId         = "$context.requestId"
+      ip                = "$context.identity.sourceIp"
+      requestTime       = "$context.requestTime"
+      httpMethod        = "$context.httpMethod"
+      path              = "$context.path"
+      routeKey          = "$context.httpMethod $context.resourcePath"
+      status            = "$context.status"
+      protocol          = "$context.protocol"
+      responseLength    = "$context.responseLength"
+      integrationStatus = "$context.integration.status"
+      integrationError  = "$context.integration.error"
+    })
+  }
+
+  tags = module.this.tags
+}
+
+resource "aws_api_gateway_method_settings" "this" {
+  count = local.enabled ? 1 : 0
+
+  rest_api_id = aws_api_gateway_rest_api.this[0].id
+  stage_name  = aws_api_gateway_stage.this[0].stage_name
+  method_path = "*/*"
+
+  settings {
+    metrics_enabled        = false
+    logging_level          = "OFF"
+    throttling_burst_limit = -1
+    throttling_rate_limit  = -1
+  }
+}
+
+resource "aws_cloudwatch_log_group" "api_gateway" {
+  count = local.enabled ? 1 : 0
+
+  name              = "/aws/apigateway/${module.this.id}"
+  retention_in_days = var.log_retention_days
+  kms_key_id        = var.kms_key_arn
+  tags              = module.this.tags
+}
+
+resource "aws_lambda_permission" "rest_api" {
+  count = local.enabled ? 1 : 0
+
+  statement_id  = "AllowExecutionFromRestAPI"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.this[0].function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_api_gateway_rest_api.this[0].execution_arn}/*"
+}
+
+# ----------------------------------------------------------- custom domain ---
+
+resource "aws_api_gateway_domain_name" "this" {
+  count = local.domain_enabled ? 1 : 0
+
+  domain_name              = var.domain_config.domain_name
+  regional_certificate_arn = var.domain_config.certificate_arn
+  security_policy          = var.api_gateway_config.security_policy
+  endpoint_access_mode     = local.endpoint_access_mode
+
+  endpoint_configuration {
+    types = ["REGIONAL"]
+  }
+
+  tags = module.this.tags
+}
+
+resource "aws_api_gateway_base_path_mapping" "this" {
+  count = local.domain_enabled ? 1 : 0
+
+  api_id      = aws_api_gateway_rest_api.this[0].id
+  stage_name  = aws_api_gateway_stage.this[0].stage_name
+  domain_name = aws_api_gateway_domain_name.this[0].domain_name
+}
+
+resource "aws_route53_record" "this" {
+  count = local.domain_enabled && var.domain_config.route53_zone_id != "" ? 1 : 0
+
+  zone_id = var.domain_config.route53_zone_id
+  name    = aws_api_gateway_domain_name.this[0].domain_name
+  type    = "A"
+
+  alias {
+    name                   = aws_api_gateway_domain_name.this[0].regional_domain_name
+    zone_id                = aws_api_gateway_domain_name.this[0].regional_zone_id
+    evaluate_target_health = false
+  }
+}
+
+# ------------------------------------------------------- http api (legacy) ---
+
+# the http api of earlier versions, kept while http_api_enabled so callers can
+# move to the rest api's url before it goes; it never gets the custom domain
+resource "aws_apigatewayv2_api" "this" {
+  count = local.http_api_enabled ? 1 : 0
 
   name          = module.this.id
   protocol_type = "HTTP"
@@ -238,7 +424,7 @@ resource "aws_apigatewayv2_api" "this" {
 }
 
 resource "aws_apigatewayv2_stage" "this" {
-  count = local.enabled ? 1 : 0
+  count = local.http_api_enabled ? 1 : 0
 
   api_id      = aws_apigatewayv2_api.this[0].id
   name        = "$default"
@@ -264,17 +450,8 @@ resource "aws_apigatewayv2_stage" "this" {
   tags = module.this.tags
 }
 
-resource "aws_cloudwatch_log_group" "api_gateway" {
-  count = local.enabled ? 1 : 0
-
-  name              = "/aws/apigateway/${module.this.id}"
-  retention_in_days = var.log_retention_days
-  kms_key_id        = var.kms_key_arn
-  tags              = module.this.tags
-}
-
 resource "aws_apigatewayv2_integration" "this" {
-  count = local.enabled ? 1 : 0
+  count = local.http_api_enabled ? 1 : 0
 
   api_id                 = aws_apigatewayv2_api.this[0].id
   integration_type       = "AWS_PROXY"
@@ -283,16 +460,7 @@ resource "aws_apigatewayv2_integration" "this" {
 }
 
 resource "aws_apigatewayv2_route" "this" {
-  for_each = local.enabled ? toset([
-    "POST /slack/interactivity",
-    "POST /slack/commands",
-    "POST /slack/events",
-    "GET /healthz",
-    "GET /setup",
-    "POST /setup",
-    "GET /slack/oauth/install",
-    "GET /slack/oauth/callback",
-  ]) : toset([])
+  for_each = local.http_api_enabled ? toset(local.api_routes) : toset([])
 
   api_id    = aws_apigatewayv2_api.this[0].id
   route_key = each.value
@@ -300,7 +468,7 @@ resource "aws_apigatewayv2_route" "this" {
 }
 
 resource "aws_lambda_permission" "api_gateway" {
-  count = local.enabled ? 1 : 0
+  count = local.http_api_enabled ? 1 : 0
 
   statement_id  = "AllowExecutionFromAPIGateway"
   action        = "lambda:InvokeFunction"
