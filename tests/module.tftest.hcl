@@ -99,7 +99,7 @@ run "defaults" {
 
   assert {
     condition = alltrue([
-      buildkit_artifact.app[0].build_args.APP_VERSION == "v0.2.0",
+      buildkit_artifact.app[0].build_args.APP_VERSION == "v0.8.0",
       buildkit_artifact.app[0].build_args.APP_REPO == "https://github.com/cruxstack/argocd-slack-app.git",
       buildkit_artifact.app[0].build_args.GOARCH == "arm64",
       buildkit_artifact.app[0].artifact_dst_path == "./dist/test/package.zip",

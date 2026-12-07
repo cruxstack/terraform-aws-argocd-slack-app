@@ -28,7 +28,7 @@ module "argocd_slack" {
   name        = "argocd-slack"
 
   # argocd-slack-app release to build
-  app_version = "v0.1.0"
+  app_version = "v0.8.0"
 
   app_config = {
     # start in dry run to see the messages in the function's logs first

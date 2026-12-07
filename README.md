@@ -41,8 +41,9 @@ gives the function read-only access to each EKS cluster.
 
 `kubernetes` is needed only by the `cluster-reader` submodule.
 
-The function must run an argocd-slack-app version that accepts API Gateway REST
-API events (payload format 1.0); older versions only take HTTP API events.
+The function must run argocd-slack-app v0.8.0 or later, which accepts API
+Gateway REST API events (payload format 1.0); earlier versions only take HTTP
+API events.
 
 REST API access logs need the region's API Gateway account settings to name a
 CloudWatch Logs role (`aws_api_gateway_account` with a role that has
@@ -145,9 +146,9 @@ Earlier versions served Slack through an API Gateway HTTP API, which only
 offers the `TLS_1_2` policy. This version replaces it with a REST API at a new
 URL. To move without dropping Slack's requests:
 
-1. Upgrade the function to an argocd-slack-app version that accepts REST API
-   events, and apply this version with `http_api_enabled = true`. The HTTP API
-   keeps its resources and URL (`http_api_endpoint`) beside the new REST API.
+1. Upgrade the function to argocd-slack-app v0.8.0 or later, which accepts REST
+   API events, and apply this version with `http_api_enabled = true`. The HTTP
+   API keeps its resources and URL (`http_api_endpoint`) beside the new REST API.
 2. Point the Slack app at the new URLs from the `slack_request_urls` outputs:
    the request URLs under **Interactivity & Shortcuts**, **Slash Commands**
    and **Event Subscriptions** (Slack verifies this one when you save it), and
@@ -207,7 +208,7 @@ for more details on these variables.
 | Name                    | Description                                                                                                           | Type           | Default                                               | Required |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------- | ----------------------------------------------------- | -------- |
 | `app_config`            | argocd-slack-app's configuration; see [Configuration](#configuration)                                                 | `object`       | n/a                                                   | yes      |
-| `app_version`           | git tag, branch, or commit of argocd-slack-app to build; `latest` builds its default branch                           | `string`       | `"v0.1.0"`                                            | no       |
+| `app_version`           | git tag, branch, or commit of argocd-slack-app to build; `latest` builds its default branch                           | `string`       | `"v0.8.0"`                                            | no       |
 | `app_repo`              | git URL of the argocd-slack-app source                                                                                | `string`       | `"https://github.com/cruxstack/argocd-slack-app.git"` | no       |
 | `app_force_rebuild_id`  | change to force a rebuild of the function's code                                                                      | `string`       | `""`                                                  | no       |
 | `slack_config`          | `ssm_parameter_prefix` of the Slack parameters (default `/<id>/`)                                                     | `object`       | `{}`                                                  | no       |
