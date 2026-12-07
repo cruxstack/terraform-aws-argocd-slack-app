@@ -3,9 +3,10 @@
 Terraform module that deploys
 [argocd-slack-app](https://github.com/cruxstack/argocd-slack-app) to AWS Lambda:
 Argo CD deploys and incidents in Slack, one message each, edited in place as
-they progress or recover. It includes an API Gateway HTTP API for the Slack
-app's requests, a DynamoDB table for state, EventBridge Scheduler schedules,
-and a submodule that gives the function read-only access to each EKS cluster.
+they progress or recover. It includes an API Gateway REST API for the Slack
+app's requests, with an optional custom domain and a post-quantum TLS policy, a
+DynamoDB table for state, EventBridge Scheduler schedules, and a submodule that
+gives the function read-only access to each EKS cluster.
 
 ## Features
 
@@ -25,6 +26,9 @@ and a submodule that gives the function read-only access to each EKS cluster.
   EKS access entry maps to a read-only ClusterRole; nothing runs in the cluster
 - **Secrets in SSM** - The Slack bot token and signing secret are SecureString
   parameters the function reads at startup, never in Terraform state
+- **Post-quantum TLS** - The REST API and its custom domain use
+  `SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09`, which negotiates hybrid
+  post-quantum key exchange (X25519MLKEM768)
 
 ## Requirements
 
@@ -36,6 +40,14 @@ and a submodule that gives the function read-only access to each EKS cluster.
 | kubernetes | `>= 2.0`    |
 
 `kubernetes` is needed only by the `cluster-reader` submodule.
+
+The function must run argocd-slack-app v0.8.0 or later, which accepts API
+Gateway REST API events (payload format 1.0); earlier versions only take HTTP
+API events.
+
+REST API access logs need the region's API Gateway account settings to name a
+CloudWatch Logs role (`aws_api_gateway_account` with a role that has
+`AmazonAPIGatewayPushToCloudWatchLogs`). Without it, creating the stage fails.
 
 The module builds the function from source with the
 [cruxstack/buildkit](https://registry.terraform.io/providers/cruxstack/buildkit)
@@ -104,6 +116,47 @@ To set the app up by hand instead, create it from the manifest in
 write `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET` under the prefix yourself, and
 use the `slack_request_urls` outputs in the manifest.
 
+### Custom domain and TLS
+
+Set `domain_config` to serve the API on your own host name with an ACM
+certificate in the function's region. With `route53_zone_id` the module creates
+the alias record; otherwise point your DNS at the `domain_alias_target` output.
+A custom domain turns off the REST API's own `execute-api` endpoint, so every
+caller uses the domain.
+
+```hcl
+  domain_config = {
+    enabled         = true
+    domain_name     = "argocd-slack.example.com"
+    certificate_arn = "arn:aws:acm:us-east-1:111122223333:certificate/..."
+    route53_zone_id = "Z0123456789ABCDEFGHIJ"
+  }
+```
+
+The REST API and the domain use `api_gateway_config.security_policy`, by default
+`SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09` (TLS 1.3 and 1.2 with forward secrecy
+and hybrid post-quantum key exchange), with `endpoint_access_mode = "BASIC"`.
+See [security policies for REST APIs](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-security-policies.html).
+Without a domain, `api_endpoint` is the stage's invoke URL, which ends in
+`/default`.
+
+### Moving from the HTTP API
+
+Earlier versions served Slack through an API Gateway HTTP API, which only
+offers the `TLS_1_2` policy. This version replaces it with a REST API at a new
+URL. To move without dropping Slack's requests:
+
+1. Upgrade the function to argocd-slack-app v0.8.0 or later, which accepts REST
+   API events, and apply this version with `http_api_enabled = true`. The HTTP
+   API keeps its resources and URL (`http_api_endpoint`) beside the new REST API.
+2. Point the Slack app at the new URLs from the `slack_request_urls` outputs:
+   the request URLs under **Interactivity & Shortcuts**, **Slash Commands**
+   and **Event Subscriptions** (Slack verifies this one when you save it), and
+   the redirect URL under **OAuth & Permissions**
+   (`<api_endpoint>/slack/oauth/callback`), which a reinstall needs.
+3. Once the HTTP API's access logs show no more requests, set
+   `http_api_enabled = false` and apply to remove it.
+
 ### Reaching the clusters
 
 The function calls each cluster's Kubernetes API with a token for the reader
@@ -155,7 +208,7 @@ for more details on these variables.
 | Name                    | Description                                                                                                           | Type           | Default                                               | Required |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------- | ----------------------------------------------------- | -------- |
 | `app_config`            | argocd-slack-app's configuration; see [Configuration](#configuration)                                                 | `object`       | n/a                                                   | yes      |
-| `app_version`           | git tag, branch, or commit of argocd-slack-app to build; `latest` builds its default branch                           | `string`       | `"v0.1.0"`                                            | no       |
+| `app_version`           | git tag, branch, or commit of argocd-slack-app to build; `latest` builds its default branch                           | `string`       | `"v0.8.0"`                                            | no       |
 | `app_repo`              | git URL of the argocd-slack-app source                                                                                | `string`       | `"https://github.com/cruxstack/argocd-slack-app.git"` | no       |
 | `app_force_rebuild_id`  | change to force a rebuild of the function's code                                                                      | `string`       | `""`                                                  | no       |
 | `slack_config`          | `ssm_parameter_prefix` of the Slack parameters (default `/<id>/`)                                                     | `object`       | `{}`                                                  | no       |
@@ -164,6 +217,9 @@ for more details on these variables.
 | `digest_schedule`       | `enabled`, `expression` (default `cron(30 9 ? * MON-FRI *)`), `timezone` (default `UTC`)                              | `object`       | `{}`                                                  | no       |
 | `lambda_config`         | `log_level` (`info`), `memory_size` (256), `timeout` (75), `architecture` (`arm64`), `reserved_concurrent_executions` | `object`       | `{}`                                                  | no       |
 | `vpc_config`            | `vpc_id` and `subnet_ids` to run the function in                                                                      | `object`       | `null`                                                | no       |
+| `api_gateway_config`    | `security_policy` (`SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09`), `endpoint_access_mode` (`BASIC`)                       | `object`       | `{}`                                                  | no       |
+| `domain_config`         | `enabled`, `domain_name`, `certificate_arn`, `route53_zone_id` of a custom domain                                     | `object`       | `{}`                                                  | no       |
+| `http_api_enabled`      | keep the HTTP API of earlier versions while callers move to the REST API                                              | `bool`         | `false`                                               | no       |
 | `kms_key_arn`           | key for the logs, the table, and the Slack parameters                                                                 | `string`       | `null`                                                | no       |
 | `log_retention_days`    | days to keep the function's and API's logs                                                                            | `number`       | `30`                                                  | no       |
 | `alarm_actions`         | actions for the error and missing-heartbeat alarms                                                                    | `list(string)` | `[]`                                                  | no       |
@@ -175,7 +231,9 @@ for more details on these variables.
 | ---------------------- | ---------------------------------------------------------------- |
 | `setup_url`            | installer page, while `app_config.setup.enabled` is on           |
 | `slack_request_urls`   | `commands`, `interactivity`, and `events` URLs for the Slack app |
-| `api_endpoint`         | base URL of the HTTP API                                         |
+| `api_endpoint`         | base URL of the REST API: the custom domain, or the stage's URL  |
+| `http_api_endpoint`    | base URL of the old HTTP API, while `http_api_enabled` is on     |
+| `domain_alias_target`  | `name` and `zone_id` for the custom domain's DNS alias           |
 | `role_arn`             | ARN of the function's role; give it to each cluster reader       |
 | `role_name`            | name of the function's role                                      |
 | `function_name`        | name of the Lambda function                                      |
@@ -204,7 +262,7 @@ provider for the cluster.
          |                                            v
          |                                  +---------+--------+    +---------+
          |                                  |   API Gateway    |    |   SSM   |
-         |                                  |   HTTP API       |    | secrets |
+         |                                  |   REST API       |    | secrets |
          |                                  +---------+--------+    +----+----+
          |                                            |                  |
          +---------------------+----------------------+                  |

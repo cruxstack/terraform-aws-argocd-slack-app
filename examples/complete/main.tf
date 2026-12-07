@@ -28,7 +28,7 @@ module "argocd_slack" {
   name        = "argocd-slack"
 
   # argocd-slack-app release to build
-  app_version = "v0.1.0"
+  app_version = "v0.8.0"
 
   app_config = {
     # start in dry run to see the messages in the function's logs first
@@ -95,6 +95,19 @@ module "argocd_slack" {
     timezone = "America/Chicago"
   }
 
+  # serve slack's requests on your own host name; the rest api and the domain
+  # use the post-quantum tls policy by default
+  domain_config = {
+    enabled         = true
+    domain_name     = var.domain_name
+    certificate_arn = var.certificate_arn
+    route53_zone_id = var.route53_zone_id
+  }
+
+  # when upgrading from the http api, keep it until the slack app's urls point
+  # at api_endpoint, then turn it off
+  # http_api_enabled = true
+
   # run inside a vpc to reach private eks api endpoints
   # vpc_config = {
   #   vpc_id     = "vpc-0123456789abcdef0"
@@ -128,7 +141,28 @@ variable "slack_channel" {
   description = "Slack channel ID for deploy and incident messages, such as C0123456789"
 }
 
+variable "domain_name" {
+  type        = string
+  description = "Host name for Slack's requests, such as argocd-slack.example.com"
+}
+
+variable "certificate_arn" {
+  type        = string
+  description = "ACM certificate for domain_name, in the function's region"
+}
+
+variable "route53_zone_id" {
+  type        = string
+  description = "Route 53 zone for domain_name's alias record; empty to manage the record yourself"
+  default     = ""
+}
+
 # ------------------------------------------------------------------ outputs ---
+
+output "api_endpoint" {
+  description = "Base URL of the REST API, on the custom domain"
+  value       = module.argocd_slack.api_endpoint
+}
 
 output "slack_request_urls" {
   description = "Request URLs for the Slack app's manifest"

@@ -3,7 +3,7 @@
 variable "app_version" {
   description = "Git tag, branch, or commit of argocd-slack-app to build. `latest` builds its default branch, which can include breaking changes."
   type        = string
-  default     = "v0.2.0"
+  default     = "v0.8.0"
 
   validation {
     condition     = length(trimspace(var.app_version)) > 0
@@ -161,6 +161,49 @@ variable "digest_schedule" {
     timezone   = optional(string, "UTC")
   })
   default = {}
+}
+
+# ------------------------------------------------------------- api gateway ---
+
+variable "api_gateway_config" {
+  description = "TLS of the REST API and its custom domain. `security_policy` defaults to `SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09`, which offers hybrid post-quantum key exchange; `endpoint_access_mode` (`BASIC` or `STRICT`) applies to `SecurityPolicy_*` policies only."
+  type = object({
+    security_policy      = optional(string, "SecurityPolicy_TLS13_1_2_PFS_PQ_2025_09")
+    endpoint_access_mode = optional(string, "BASIC")
+  })
+  default = {}
+
+  validation {
+    condition     = contains(["TLS_1_0", "TLS_1_2"], var.api_gateway_config.security_policy) || startswith(var.api_gateway_config.security_policy, "SecurityPolicy_")
+    error_message = "api_gateway_config.security_policy must be TLS_1_0, TLS_1_2, or a SecurityPolicy_* policy."
+  }
+
+  validation {
+    condition     = contains(["BASIC", "STRICT"], var.api_gateway_config.endpoint_access_mode)
+    error_message = "api_gateway_config.endpoint_access_mode must be BASIC or STRICT."
+  }
+}
+
+variable "domain_config" {
+  description = "Custom domain of the REST API: `domain_name`, an ACM `certificate_arn` in this region, and optionally a `route53_zone_id` for its alias record. With a domain, the REST API's own execute-api endpoint is off."
+  type = object({
+    enabled         = optional(bool, false)
+    domain_name     = optional(string, "")
+    certificate_arn = optional(string, "")
+    route53_zone_id = optional(string, "")
+  })
+  default = {}
+
+  validation {
+    condition     = !var.domain_config.enabled || (var.domain_config.domain_name != "" && var.domain_config.certificate_arn != "")
+    error_message = "domain_config needs domain_name and certificate_arn."
+  }
+}
+
+variable "http_api_enabled" {
+  description = "Keep the HTTP API of earlier versions beside the REST API, so the Slack app's request URLs can move to the REST API's URL before it goes. It never gets the custom domain."
+  type        = bool
+  default     = false
 }
 
 # ------------------------------------------------------------------ lambda ---
