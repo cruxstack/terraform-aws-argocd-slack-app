@@ -87,19 +87,19 @@ variable "app_config" {
         text = string
         url  = string
       })), [])
-      vars        = optional(map(string), {})
-      deploy_icon = optional(string, "")
+      vars         = optional(map(string), {})
+      deploy_emoji = optional(string, "")
       destinations = optional(list(object({
-        name        = string
-        label       = optional(string, "")
-        server      = optional(string, "")
-        cluster     = optional(string, "")
-        region      = optional(string, "")
-        role_arn    = optional(string, "")
-        env         = optional(string, "")
-        log_lines   = optional(bool)
-        vars        = optional(map(string), {})
-        deploy_icon = optional(string, "")
+        name         = string
+        label        = optional(string, "")
+        server       = optional(string, "")
+        cluster      = optional(string, "")
+        region       = optional(string, "")
+        role_arn     = optional(string, "")
+        env          = optional(string, "")
+        log_lines    = optional(bool)
+        vars         = optional(map(string), {})
+        deploy_emoji = optional(string, "")
       })), [])
     }))
   })

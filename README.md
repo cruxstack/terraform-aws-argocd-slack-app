@@ -201,8 +201,8 @@ each takes `name`, the `server` its Applications name, and optionally `label`,
 `cluster`, `region`, `role_arn` (read its pods there; list the role in
 `cluster_role_arns`), `env`, `log_lines` and `vars`. Messages name the
 destination an app runs on, by its `label` if set. Clusters take a `label` too,
-and both take `deploy_icon`: an image URL shown in place of the status icon
-while a deploy goes well.
+and both take `deploy_emoji`: an emoji name, such as `ship`, that ends their
+deploy headings.
 
 Link templates can use `{app}`, `{namespace}`, `{cluster}`, `{env}`,
 `{region}`, and the cluster's `vars`. Put links in `app_config.links` once and
