@@ -181,6 +181,7 @@ README describes each one.
 | `watch_seconds`    | `55`                                           | how long each poll watches for changes; keep it under a minute                                                                           |
 | `rich_blocks`      | `true`                                         | use the newer Block Kit blocks; the app falls back if Slack refuses them                                                                 |
 | `preview_prefix`   | `"preview-"`                                   | apps with this prefix are flagged for cleanup in the digest when stuck                                                                   |
+| `compact_apps`     | `[]`                                           | app name patterns, such as `preview-*`, whose deploys post as one line while they go well                                                |
 | `grace`            | `5m`, `10m`, `15m`, `10m`, `15m`, `24h`, `72h` | `incident`, `autoscaler`, `flap`, `deploy_window`, `stall`, `long_running`, `preview_cleanup`                                            |
 | `owners`           | `{}`                                           | app name to Slack user or user group ID, mentioned on prod failures                                                                      |
 | `annotations`      | `""`                                           | Application annotations holding `repo`, `commit`, `version`, `actor`, `approved_by`, `pr`, `title`, `run_url`, `changes`                 |
@@ -199,7 +200,9 @@ A cluster whose Argo CD deploys to other clusters lists them in `destinations`:
 each takes `name`, the `server` its Applications name, and optionally `label`,
 `cluster`, `region`, `role_arn` (read its pods there; list the role in
 `cluster_role_arns`), `env`, `log_lines` and `vars`. Messages name the
-destination an app runs on, by its `label` if set. Clusters take a `label` too.
+destination an app runs on, by its `label` if set. Clusters take a `label` too,
+and both take `deploy_icon`: an image URL shown in place of the status icon
+while a deploy goes well.
 
 Link templates can use `{app}`, `{namespace}`, `{cluster}`, `{env}`,
 `{region}`, and the cluster's `vars`. Put links in `app_config.links` once and

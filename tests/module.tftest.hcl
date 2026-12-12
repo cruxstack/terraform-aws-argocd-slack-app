@@ -447,9 +447,10 @@ run "disabled" {
 run "destinations" {
   variables {
     app_config = {
-      channel = "C0123456789"
+      channel      = "C0123456789"
+      compact_apps = ["preview-*"]
       clusters = [{
-        name = "argocd-t1", cluster = "tools", region = "us-east-2", namespace = "argocd-t1"
+        name = "argocd-t1", cluster = "tools", region = "us-east-2", namespace = "argocd-t1", deploy_icon = "https://icons.example/prod.png"
         destinations = [
           { name = "tools", server = "https://kubernetes.default.svc" },
           { name = "tao-prod-use1", label = "tao in use1-prod", server = "https://abc.gr7.us-east-1.eks.amazonaws.com", cluster = "tao", region = "us-east-1", role_arn = "arn:aws:iam::444455556666:role/tao-argocd-slack", env = "prod", log_lines = true, vars = { telemetry_cluster = "common-tao" } },
@@ -466,6 +467,9 @@ run "destinations" {
       jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[1].cluster == "tao",
       jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[1].label == "tao in use1-prod",
       jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[0].label == "",
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].deploy_icon == "https://icons.example/prod.png",
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[0].deploy_icon == "",
+      jsondecode(aws_ssm_parameter.config[0].value).compact_apps == ["preview-*"],
       jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[1].log_lines == true,
       jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[1].vars.telemetry_cluster == "common-tao",
     ])

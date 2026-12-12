@@ -33,6 +33,7 @@ variable "app_config" {
     watch_seconds    = optional(number, 55)
     rich_blocks      = optional(bool, true)
     preview_prefix   = optional(string, "preview-")
+    compact_apps     = optional(list(string), [])
     grace = optional(object({
       incident        = optional(string, "5m")
       autoscaler      = optional(string, "10m")
@@ -86,17 +87,19 @@ variable "app_config" {
         text = string
         url  = string
       })), [])
-      vars = optional(map(string), {})
+      vars        = optional(map(string), {})
+      deploy_icon = optional(string, "")
       destinations = optional(list(object({
-        name      = string
-        label     = optional(string, "")
-        server    = optional(string, "")
-        cluster   = optional(string, "")
-        region    = optional(string, "")
-        role_arn  = optional(string, "")
-        env       = optional(string, "")
-        log_lines = optional(bool)
-        vars      = optional(map(string), {})
+        name        = string
+        label       = optional(string, "")
+        server      = optional(string, "")
+        cluster     = optional(string, "")
+        region      = optional(string, "")
+        role_arn    = optional(string, "")
+        env         = optional(string, "")
+        log_lines   = optional(bool)
+        vars        = optional(map(string), {})
+        deploy_icon = optional(string, "")
       })), [])
     }))
   })
