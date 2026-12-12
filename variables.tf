@@ -3,7 +3,7 @@
 variable "app_version" {
   description = "Git tag, branch, or commit of argocd-slack-app to build. `latest` builds its default branch, which can include breaking changes."
   type        = string
-  default     = "v0.8.0"
+  default     = "v0.9.0"
 
   validation {
     condition     = length(trimspace(var.app_version)) > 0
@@ -24,7 +24,7 @@ variable "app_force_rebuild_id" {
 }
 
 variable "app_config" {
-  description = "Configuration of argocd-slack-app, passed to the function as JSON in `ARGOCD_SLACK_CONFIG`. See the README for each field."
+  description = "Configuration of argocd-slack-app, stored as JSON in the SSM parameter `<prefix>ARGOCD_SLACK_CONFIG` that the function reads. See the README for each field."
   type = object({
     dry_run          = optional(bool, false)
     channel          = optional(string, "")
@@ -86,6 +86,16 @@ variable "app_config" {
         url  = string
       })), [])
       vars = optional(map(string), {})
+      destinations = optional(list(object({
+        name      = string
+        server    = optional(string, "")
+        cluster   = optional(string, "")
+        region    = optional(string, "")
+        role_arn  = optional(string, "")
+        env       = optional(string, "")
+        log_lines = optional(bool)
+        vars      = optional(map(string), {})
+      })), [])
     }))
   })
 
@@ -95,15 +105,15 @@ variable "app_config" {
   }
 
   validation {
-    condition     = length(distinct([for c in var.app_config.clusters : c.name])) == length(var.app_config.clusters)
-    error_message = "app_config.clusters names must be unique."
+    condition     = length(distinct(flatten([for c in var.app_config.clusters : concat([c.name], [for d in c.destinations : d.name])]))) == length(flatten([for c in var.app_config.clusters : concat([c.name], [for d in c.destinations : d.name])]))
+    error_message = "app_config.clusters and their destinations must all have different names."
   }
 
   validation {
-    condition = alltrue([
-      for c in var.app_config.clusters : can(regex("^[a-z0-9][a-z0-9-]*$", c.name))
-    ])
-    error_message = "app_config.clusters names must be lowercase letters, digits, and dashes; people type them in /argocd mute."
+    condition = alltrue(flatten([
+      for c in var.app_config.clusters : [for n in concat([c.name], [for d in c.destinations : d.name]) : can(regex("^[a-z0-9][a-z0-9-]*$", n))]
+    ]))
+    error_message = "app_config.clusters and destination names must be lowercase letters, digits, and dashes; people type them in /argocd mute."
   }
 
   validation {

@@ -13,7 +13,7 @@ locals {
   ssm_parameter_prefix     = coalesce(var.slack_config.ssm_parameter_prefix, "/${module.this.id}/")
   ssm_parameter_arn_prefix = "arn:${local.aws_partition}:ssm:${local.aws_region_name}:${local.aws_account_id}:parameter${local.ssm_parameter_prefix}"
 
-  # lambda allows 4 KB of environment in total; the config is most of it
+  # lambda allows 4 KB of environment in total, so the config is a parameter
   app_config_json = jsonencode(var.app_config)
 
   # the function gets the slack parameters' arns and reads them at startup, so
@@ -27,7 +27,10 @@ locals {
     SLACK_TEAM           = "${local.ssm_parameter_arn_prefix}SLACK_TEAM"
     SSM_KMS_KEY_ID       = var.kms_key_arn != null ? var.kms_key_arn : ""
     TABLE_NAME           = module.this.id
-    ARGOCD_SLACK_CONFIG  = local.app_config_json
+
+    ARGOCD_SLACK_CONFIG_PARAMETER = "${local.ssm_parameter_arn_prefix}ARGOCD_SLACK_CONFIG"
+    # a new hash replaces running functions, which read the config once
+    ARGOCD_SLACK_CONFIG_SHA256 = sha256(local.app_config_json)
   }
 
   domain_enabled    = local.enabled && var.domain_config.enabled
@@ -55,6 +58,20 @@ locals {
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 data "aws_partition" "current" {}
+
+# ===================================================================== ssm ===
+
+# the function reads its config here at startup; nothing in it is secret
+resource "aws_ssm_parameter" "config" {
+  count = local.enabled ? 1 : 0
+
+  name  = "${local.ssm_parameter_prefix}ARGOCD_SLACK_CONFIG"
+  type  = "String"
+  tier  = length(local.app_config_json) > 4096 ? "Advanced" : "Standard"
+  value = local.app_config_json
+
+  tags = module.this.tags
+}
 
 # ================================================================== lambda ===
 
@@ -121,8 +138,8 @@ resource "aws_lambda_function" "this" {
 
   lifecycle {
     precondition {
-      condition     = length(local.app_config_json) < 3800
-      error_message = "app_config is ${length(local.app_config_json)} bytes as JSON; Lambda allows 4 KB of environment in total. Put links in app_config.links once, with each cluster's differences in its vars, instead of repeating links per cluster."
+      condition     = length(local.app_config_json) <= 8192
+      error_message = "app_config is ${length(local.app_config_json)} bytes as JSON; an SSM parameter holds 8 KB. Put links in app_config.links once, with each cluster's differences in its vars, instead of repeating links per cluster."
     }
 
     precondition {
@@ -135,6 +152,7 @@ resource "aws_lambda_function" "this" {
     aws_cloudwatch_log_group.lambda,
     aws_iam_role_policy.this,
     aws_iam_role_policy_attachment.vpc,
+    aws_ssm_parameter.config,
   ]
 
   tags = module.this.tags

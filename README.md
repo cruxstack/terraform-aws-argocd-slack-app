@@ -41,9 +41,9 @@ gives the function read-only access to each EKS cluster.
 
 `kubernetes` is needed only by the `cluster-reader` submodule.
 
-The function must run argocd-slack-app v0.8.0 or later, which accepts API
-Gateway REST API events (payload format 1.0); earlier versions only take HTTP
-API events.
+The function must run argocd-slack-app v0.9.0 or later, which reads its config
+from an SSM parameter and accepts API Gateway REST API events (payload format
+1.0).
 
 REST API access logs need the region's API Gateway account settings to name a
 CloudWatch Logs role (`aws_api_gateway_account` with a role that has
@@ -167,8 +167,10 @@ EKS, and DynamoDB.
 
 ### Configuration
 
-`app_config` is passed to the function as JSON. Every field except `clusters`
-is optional; the app's README describes each one.
+`app_config` is stored as JSON in the String parameter
+`<prefix>ARGOCD_SLACK_CONFIG` (Advanced past 4 KB, 8 KB at most), which the
+function reads at startup. Every field except `clusters` is optional; the app's
+README describes each one.
 
 | Field              | Default                                        | What it does                                                                                                                             |
 | ------------------ | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -193,10 +195,15 @@ EKS cluster name), `role_arn`, `argocd_url`, and optionally `env`, `region`,
 `log_lines` (show one redacted error line from a crashed container; needs a
 reader with `read_logs`), `links` (instead of the global ones), and `vars`.
 
+A cluster whose Argo CD deploys to other clusters lists them in `destinations`:
+each takes `name`, the `server` its Applications name, and optionally
+`cluster`, `region`, `role_arn` (read its pods there; list the role in
+`cluster_role_arns`), `env`, `log_lines` and `vars`. Messages name the
+destination an app runs on.
+
 Link templates can use `{app}`, `{namespace}`, `{cluster}`, `{env}`,
-`{region}`, and the cluster's `vars`. Lambda limits the function's whole
-environment to 4 KB, so put links in `app_config.links` once and keep each
-cluster's differences in its `vars`.
+`{region}`, and the cluster's `vars`. Put links in `app_config.links` once and
+keep each cluster's differences in its `vars`.
 
 ## Inputs
 
@@ -208,7 +215,7 @@ for more details on these variables.
 | Name                    | Description                                                                                                           | Type           | Default                                               | Required |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------- | ----------------------------------------------------- | -------- |
 | `app_config`            | argocd-slack-app's configuration; see [Configuration](#configuration)                                                 | `object`       | n/a                                                   | yes      |
-| `app_version`           | git tag, branch, or commit of argocd-slack-app to build; `latest` builds its default branch                           | `string`       | `"v0.8.0"`                                            | no       |
+| `app_version`           | git tag, branch, or commit of argocd-slack-app to build; `latest` builds its default branch                           | `string`       | `"v0.9.0"`                                            | no       |
 | `app_repo`              | git URL of the argocd-slack-app source                                                                                | `string`       | `"https://github.com/cruxstack/argocd-slack-app.git"` | no       |
 | `app_force_rebuild_id`  | change to force a rebuild of the function's code                                                                      | `string`       | `""`                                                  | no       |
 | `slack_config`          | `ssm_parameter_prefix` of the Slack parameters (default `/<id>/`)                                                     | `object`       | `{}`                                                  | no       |
