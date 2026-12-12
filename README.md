@@ -196,10 +196,10 @@ EKS cluster name), `role_arn`, `argocd_url`, and optionally `env`, `region`,
 reader with `read_logs`), `links` (instead of the global ones), and `vars`.
 
 A cluster whose Argo CD deploys to other clusters lists them in `destinations`:
-each takes `name`, the `server` its Applications name, and optionally
+each takes `name`, the `server` its Applications name, and optionally `label`,
 `cluster`, `region`, `role_arn` (read its pods there; list the role in
 `cluster_role_arns`), `env`, `log_lines` and `vars`. Messages name the
-destination an app runs on.
+destination an app runs on, by its `label` if set. Clusters take a `label` too.
 
 Link templates can use `{app}`, `{namespace}`, `{cluster}`, `{env}`,
 `{region}`, and the cluster's `vars`. Put links in `app_config.links` once and

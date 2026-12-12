@@ -72,6 +72,7 @@ variable "app_config" {
     }), {})
     clusters = list(object({
       name       = string
+      label      = optional(string, "")
       cluster    = string
       env        = optional(string, "")
       region     = optional(string, "")
@@ -88,6 +89,7 @@ variable "app_config" {
       vars = optional(map(string), {})
       destinations = optional(list(object({
         name      = string
+        label     = optional(string, "")
         server    = optional(string, "")
         cluster   = optional(string, "")
         region    = optional(string, "")

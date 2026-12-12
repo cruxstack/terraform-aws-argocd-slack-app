@@ -452,7 +452,7 @@ run "destinations" {
         name = "argocd-t1", cluster = "tools", region = "us-east-2", namespace = "argocd-t1"
         destinations = [
           { name = "tools", server = "https://kubernetes.default.svc" },
-          { name = "tao-prod-use1", server = "https://abc.gr7.us-east-1.eks.amazonaws.com", cluster = "tao", region = "us-east-1", role_arn = "arn:aws:iam::444455556666:role/tao-argocd-slack", env = "prod", log_lines = true, vars = { telemetry_cluster = "common-tao" } },
+          { name = "tao-prod-use1", label = "tao in use1-prod", server = "https://abc.gr7.us-east-1.eks.amazonaws.com", cluster = "tao", region = "us-east-1", role_arn = "arn:aws:iam::444455556666:role/tao-argocd-slack", env = "prod", log_lines = true, vars = { telemetry_cluster = "common-tao" } },
         ]
       }]
     }
@@ -464,6 +464,8 @@ run "destinations" {
       jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[0].log_lines == null,
       jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[0].region == "",
       jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[1].cluster == "tao",
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[1].label == "tao in use1-prod",
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[0].label == "",
       jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[1].log_lines == true,
       jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[1].vars.telemetry_cluster == "common-tao",
     ])
