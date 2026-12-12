@@ -3,7 +3,7 @@
 variable "app_version" {
   description = "Git tag, branch, or commit of argocd-slack-app to build. `latest` builds its default branch, which can include breaking changes."
   type        = string
-  default     = "v0.9.0"
+  default     = "v0.9.1"
 
   validation {
     condition     = length(trimspace(var.app_version)) > 0
