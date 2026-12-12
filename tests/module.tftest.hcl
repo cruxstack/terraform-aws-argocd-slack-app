@@ -99,7 +99,7 @@ run "defaults" {
 
   assert {
     condition = alltrue([
-      buildkit_artifact.app[0].build_args.APP_VERSION == "v0.8.0",
+      buildkit_artifact.app[0].build_args.APP_VERSION == "v0.9.1",
       buildkit_artifact.app[0].build_args.APP_REPO == "https://github.com/cruxstack/argocd-slack-app.git",
       buildkit_artifact.app[0].build_args.GOARCH == "arm64",
       buildkit_artifact.app[0].artifact_dst_path == "./dist/test/package.zip",
@@ -109,28 +109,34 @@ run "defaults" {
 
   assert {
     condition = alltrue([
-      toset(keys(aws_lambda_function.this[0].environment[0].variables)) == toset(["LOG_LEVEL", "SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "SLACK_TEAM", "SSM_KMS_KEY_ID", "TABLE_NAME", "ARGOCD_SLACK_CONFIG"]),
+      toset(keys(aws_lambda_function.this[0].environment[0].variables)) == toset(["LOG_LEVEL", "SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "SLACK_TEAM", "SSM_KMS_KEY_ID", "TABLE_NAME", "ARGOCD_SLACK_CONFIG_PARAMETER", "ARGOCD_SLACK_CONFIG_SHA256"]),
+      aws_lambda_function.this[0].environment[0].variables.ARGOCD_SLACK_CONFIG_PARAMETER == "arn:aws:ssm:us-east-1:111122223333:parameter/test/ARGOCD_SLACK_CONFIG",
+      aws_lambda_function.this[0].environment[0].variables.ARGOCD_SLACK_CONFIG_SHA256 == sha256(aws_ssm_parameter.config[0].value),
       aws_lambda_function.this[0].environment[0].variables.SLACK_BOT_TOKEN == "arn:aws:ssm:us-east-1:111122223333:parameter/test/SLACK_BOT_TOKEN",
       aws_lambda_function.this[0].environment[0].variables.SLACK_SIGNING_SECRET == "arn:aws:ssm:us-east-1:111122223333:parameter/test/SLACK_SIGNING_SECRET",
       aws_lambda_function.this[0].environment[0].variables.TABLE_NAME == "test",
       aws_lambda_function.this[0].environment[0].variables.LOG_LEVEL == "info",
     ])
-    error_message = "the function should get exactly its five variables, with the slack secrets as parameter arns"
+    error_message = "the function should get exactly its variables, with the slack secrets and config as parameter arns"
   }
 
   assert {
     condition = alltrue([
-      jsondecode(aws_lambda_function.this[0].environment[0].variables.ARGOCD_SLACK_CONFIG).channel == "C0123456789",
-      jsondecode(aws_lambda_function.this[0].environment[0].variables.ARGOCD_SLACK_CONFIG).timezone == "UTC",
-      jsondecode(aws_lambda_function.this[0].environment[0].variables.ARGOCD_SLACK_CONFIG).grace.incident == "5m",
-      jsondecode(aws_lambda_function.this[0].environment[0].variables.ARGOCD_SLACK_CONFIG).scm.commit_url == "https://github.com/{repo}/commit/{commit}",
-      jsondecode(aws_lambda_function.this[0].environment[0].variables.ARGOCD_SLACK_CONFIG).scm.compare_url == "https://github.com/{repo}/compare/{from}...{to}",
-      jsondecode(aws_lambda_function.this[0].environment[0].variables.ARGOCD_SLACK_CONFIG).annotations.changes == "",
-      jsondecode(aws_lambda_function.this[0].environment[0].variables.ARGOCD_SLACK_CONFIG).clusters[0].namespace == "argocd",
-      jsondecode(aws_lambda_function.this[0].environment[0].variables.ARGOCD_SLACK_CONFIG).clusters[0].enabled == true,
-      jsondecode(aws_lambda_function.this[0].environment[0].variables.ARGOCD_SLACK_CONFIG).clusters[0].log_lines == false,
+      jsondecode(aws_ssm_parameter.config[0].value).channel == "C0123456789",
+      jsondecode(aws_ssm_parameter.config[0].value).timezone == "UTC",
+      jsondecode(aws_ssm_parameter.config[0].value).grace.incident == "5m",
+      jsondecode(aws_ssm_parameter.config[0].value).scm.commit_url == "https://github.com/{repo}/commit/{commit}",
+      jsondecode(aws_ssm_parameter.config[0].value).scm.compare_url == "https://github.com/{repo}/compare/{from}...{to}",
+      jsondecode(aws_ssm_parameter.config[0].value).annotations.changes == "",
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].namespace == "argocd",
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].enabled == true,
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].log_lines == false,
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations == [],
+      aws_ssm_parameter.config[0].name == "/test/ARGOCD_SLACK_CONFIG",
+      aws_ssm_parameter.config[0].type == "String",
+      aws_ssm_parameter.config[0].tier == "Standard",
     ])
-    error_message = "the config should reach the function as json with its defaults filled in"
+    error_message = "the config should reach the function's parameter as json with its defaults filled in"
   }
 
   assert {
@@ -313,7 +319,7 @@ run "setup_on" {
         st.sid == "SaveSlackCredentials" && contains(st.actions, "ssm:PutParameter") && toset(st.resources) == toset(["arn:aws:ssm:us-east-1:111122223333:parameter/test/*"])
       ]),
       output.setup_url == "${aws_api_gateway_stage.this[0].invoke_url}/setup",
-      jsondecode(aws_lambda_function.this[0].environment[0].variables.ARGOCD_SLACK_CONFIG).setup.enabled == true,
+      jsondecode(aws_ssm_parameter.config[0].value).setup.enabled == true,
     ])
     error_message = "with setup on, the function may write its slack credentials and the setup url is output"
   }
@@ -438,14 +444,70 @@ run "disabled" {
 
 # -------------------------------------------------------------- validation ---
 
-run "rejects_config_over_the_env_limit" {
+run "destinations" {
+  variables {
+    app_config = {
+      channel      = "C0123456789"
+      compact_apps = ["preview-*"]
+      clusters = [{
+        name = "argocd-t1", cluster = "tools", region = "us-east-2", namespace = "argocd-t1", deploy_emoji = "ship"
+        destinations = [
+          { name = "tools", server = "https://kubernetes.default.svc" },
+          { name = "tao-prod-use1", label = "tao in use1-prod", server = "https://abc.gr7.us-east-1.eks.amazonaws.com", cluster = "tao", region = "us-east-1", role_arn = "arn:aws:iam::444455556666:role/tao-argocd-slack", env = "prod", log_lines = true, vars = { telemetry_cluster = "common-tao" } },
+        ]
+      }]
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[0].name == "tools",
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[0].log_lines == null,
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[0].region == "",
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[1].cluster == "tao",
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[1].label == "tao in use1-prod",
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[0].label == "",
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].deploy_emoji == "ship",
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[0].deploy_emoji == "",
+      jsondecode(aws_ssm_parameter.config[0].value).compact_apps == ["preview-*"],
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[1].log_lines == true,
+      jsondecode(aws_ssm_parameter.config[0].value).clusters[0].destinations[1].vars.telemetry_cluster == "common-tao",
+    ])
+    error_message = "destinations should pass through, leaving unset log_lines and region for the app to inherit"
+  }
+}
+
+run "large_config_uses_an_advanced_parameter" {
+  variables {
+    app_config = {
+      channel = "C0123456789"
+      clusters = [
+        for i in range(15) : {
+          name       = "cluster-${i}"
+          cluster    = "cluster-${i}"
+          argocd_url = "https://argocd-${i}.example.com"
+          links = [
+            { text = "Logs", url = "https://logs.example.com/search?cluster=cluster-${i}&namespace={namespace}" },
+          ]
+        }
+      ]
+    }
+  }
+
+  assert {
+    condition     = length(aws_ssm_parameter.config[0].value) > 4096 && aws_ssm_parameter.config[0].tier == "Advanced"
+    error_message = "a config past 4 KB needs an advanced parameter"
+  }
+}
+
+run "rejects_config_over_the_parameter_limit" {
   command = plan
 
   variables {
     app_config = {
       channel = "C0123456789"
       clusters = [
-        for i in range(30) : {
+        for i in range(60) : {
           name       = "cluster-${i}"
           cluster    = "cluster-${i}"
           argocd_url = "https://argocd-${i}.example.com"
@@ -469,6 +531,22 @@ run "rejects_duplicate_cluster_names" {
       clusters = [
         { name = "prod-use1", cluster = "a" },
         { name = "prod-use1", cluster = "b" },
+      ]
+    }
+  }
+
+  expect_failures = [var.app_config]
+}
+
+run "rejects_destination_named_like_a_cluster" {
+  command = plan
+
+  variables {
+    app_config = {
+      channel = "C0123456789"
+      clusters = [
+        { name = "prod-use1", cluster = "a", destinations = [{ name = "dev-use1" }] },
+        { name = "dev-use1", cluster = "b" },
       ]
     }
   }
